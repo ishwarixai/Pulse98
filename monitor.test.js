@@ -1,0 +1,108 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { analyze, disturbance } from './src/signal.js'
+import { newSession } from './src/session.js'
+import { guard } from './src/torchSafety.js'
+import { csv } from './src/diagnostics.js'
+
+function frames(rates, jitter = false) {
+  const rows = []
+  for (
+    let t = 0;
+    t < 18;
+    t += (1 + (jitter ? 0.3 * Math.sin(rows.length) : 0)) / 30
+  ) {
+    const rgb = rates.flatMap((rate) => {
+      const light = 1 + 0.04 * Math.sin(t)
+      const s = Math.sin((t * rate * Math.PI) / 30)
+      return [170, 105 + 1.3 * s, 80 + 0.2 * s].map((x) => x * light)
+    })
+    rows.push({ t, rgb })
+  }
+  return rows
+}
+for (const bpm of [42, 74, 123, 180, 210])
+  test('finger with jitter ' + bpm, () => {
+    const r = analyze(frames([bpm], true), 'finger')
+    assert.ok(
+      Math.abs(r.bpm - bpm) <= 2,
+      JSON.stringify([r.reason, r.freq, r.interval]),
+    )
+  })
+test('POS needs two matching regions', () => {
+  assert.equal(analyze(frames([90, 90, 120]), 'face').bpm, 90)
+  assert.match(analyze(frames([90, 65, 120]), 'face').reason, /disagree/)
+})
+test('reject noise, flat, clipping, short and dropped frames', () => {
+  let seed = 123
+  const noisy = frames([0]).map(({ t }) => ({
+    t,
+    rgb: [
+      155,
+      90 + 20 * ((seed = (seed * 16807) % 2147483647) / 2147483647),
+      80,
+    ],
+  }))
+  for (const input of [
+    noisy,
+    frames([0]),
+    frames([90]).map((f) => ({ ...f, rgb: [255, 255, 255] })),
+    frames([80]).slice(0, 420),
+    frames([80]).filter((f) => f.t < 4 || f.t > 5),
+  ])
+    assert.ok(!analyze(input, 'finger').bpm)
+})
+test('changes and motion', () => {
+  const a = { rgb: [150, 90, 70] }
+  assert.match(disturbance(a, { rgb: [200, 125, 98] }, 'face'), /Brightness/)
+  assert.match(disturbance(a, { ...a, motion: 30 }, 'face'), /Movement/)
+})
+test('session restart and export', () => {
+  const first = newSession('finger')
+  frames([82]).forEach(first.frame)
+  assert.equal(first.rows.at(-1).bpm, 82)
+  assert.ok(first.rows.some((r) => r.peak && r.filtered))
+  assert.match(csv(first.rows), /intervalBpm/)
+  assert.equal(csv([{ a: 'one,"two"', b: null }]), 'a,b\r\n"one,""two""",')
+  const second = newSession('face')
+  assert.equal(second.rows.length, 0)
+  assert.equal(second.frame(frames([90, 90, 90])[0]).bpm, null)
+})
+for (const action of ['cutoff', 'manual', 'unsupported', 'unconfirmed'])
+  test('torch ' + action, async () => {
+    let on = false,
+      stops = 0,
+      timer,
+      expired = false
+    const track = {
+      getCapabilities: () => ({ torch: action !== 'unsupported' }),
+      getSettings: () => ({ torch: on }),
+      applyConstraints: async (c) => {
+        on = action !== 'unconfirmed' && c.advanced[0].torch
+      },
+      stop: () => stops++,
+    }
+    const stream = { getTracks: () => [track], getVideoTracks: () => [track] }
+    const g = guard(stream, () => (expired = true), {
+      setTimeout(fn, ms) {
+        assert.equal(ms, 25000)
+        timer = fn
+      },
+      clearTimeout() {
+        timer = null
+      },
+    })
+    if (['unsupported', 'unconfirmed'].includes(action))
+      await assert.rejects(g.illuminate())
+    else {
+      await g.illuminate()
+      assert.ok(on)
+      if (action === 'cutoff') timer()
+      else g.stop()
+    }
+    g.stop()
+    assert.equal(on, false)
+    assert.equal(stops, 1)
+    assert.equal(expired, action === 'cutoff')
+    assert.ok(!timer)
+  })

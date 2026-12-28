@@ -1,0 +1,189 @@
+// Times in seconds. Resample before filtering so frame jitter doesn't shift frequencies.
+const rate = 24
+const mean = (a) => a.reduce((s, x) => s + x, 0) / a.length
+const sd = (a) => {
+  const m = mean(a)
+  return Math.sqrt(mean(a.map((x) => (x - m) ** 2)))
+}
+const median = (a) => [...a].sort((a, b) => a - b)[Math.floor(a.length / 2)]
+const taps = Array.from({ length: 73 }, (_, i) => {
+  const k = i - 36
+  const lp = (f) =>
+    k ? Math.sin((2 * Math.PI * f * k) / rate) / (Math.PI * k) : (2 * f) / rate
+  return (lp(3.85) - lp(0.52)) * (0.5 + 0.5 * Math.cos((Math.PI * k) / 36))
+})
+function uniform(frames) {
+  let j = 1
+  return Array.from(
+    { length: 1 + Math.floor((frames.at(-1).t - frames[0].t) * rate) },
+    (_, i) => {
+      const t = frames[0].t + i / rate
+      while (j < frames.length - 1 && frames[j].t < t) j++
+      const a = frames[j - 1],
+        b = frames[j],
+        w = (t - a.t) / (b.t - a.t)
+      return a.rgb.map((x, k) => x + w * (b.rgb[k] - x))
+    },
+  )
+}
+
+function project(rows, face, channel) {
+  const out = rows.map(() => 0),
+    weights = [...out]
+  // Overlap-add local POS projections or relative fingertip intensity.
+  for (let start = 0; start < rows.length; start += 6) {
+    const part = rows.slice(start, start + 39)
+    if (part.length < 12) break
+    const base = [0, 1, 2].map((k) => Math.max(1, mean(part.map((p) => p[k]))))
+    const norm = part.map((p) => p.map((x, k) => x / base[k] - 1))
+    const a = norm.map(([r, g, b]) => g - b),
+      b = norm.map(([r, g, b]) => g + b - 2 * r)
+    const alpha = sd(a) / Math.max(sd(b), 1e-8)
+    norm.forEach((p, i) => {
+      const w = Math.sin((Math.PI * (i + 1)) / (part.length + 1)) ** 2
+      out[start + i] += w * (face ? a[i] + alpha * b[i] : -p[channel])
+      weights[start + i] += w
+    })
+    if (start + 39 >= rows.length) break
+  }
+  const x = out.map((v, i) => v / (weights[i] || 1))
+  return x.map((_, i) =>
+    taps.reduce((s, h, k) => s + h * (x[i + k - 36] || 0), 0),
+  )
+}
+
+function estimate(signal, t0) {
+  const x = signal.slice(6, -6),
+    sigma = sd(x)
+  if (!(sigma > 0.00015)) return { reason: 'Weak signal' }
+  const y = x.map(
+    (v, i) => v * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (x.length - 1))),
+  )
+  let power = 0,
+    freq = 0
+  for (let bpm = 42; bpm <= 210; bpm++) {
+    const step = (2 * Math.PI * bpm) / (60 * rate)
+    let re = 0,
+      im = 0
+    for (let i = 0; i < y.length; i++) {
+      re += y[i] * Math.cos(step * i)
+      im += y[i] * Math.sin(step * i)
+    }
+    if (re * re + im * im > power) {
+      power = re * re + im * im
+      freq = bpm
+    }
+  }
+  const strength = (2 * power) / (mean(y.map((v) => v * v)) * y.length ** 2)
+  const peaks = []
+  for (let i = 1; i < x.length - 1; i++) {
+    if (x[i] < 0.38 * sigma || x[i] <= x[i - 1] || x[i] < x[i + 1]) continue
+    if (i - peaks.at(-1) < 6) {
+      if (x[i] > x[peaks.at(-1)]) peaks.pop()
+      else continue
+    }
+    peaks.push(i)
+  }
+  const gaps = peaks.slice(1).map((p, i) => p - peaks[i])
+  const typical = median(gaps)
+  const good = gaps.filter(
+    (g) => Math.abs(g - typical) <= Math.max(2, typical * 0.24),
+  )
+  const interval = (60 * rate) / mean(good)
+  const regularity = good.length / gaps.length
+  const result = {
+    freq,
+    interval: Number.isFinite(interval) ? interval : null,
+    strength,
+    peaks: peaks.map((i) => t0 + (i + 6) / rate),
+  }
+  if (strength < 0.24) return { ...result, reason: 'No clear pulse frequency' }
+  if (
+    good.length < 6 ||
+    regularity < 0.72 ||
+    peaks.at(-1) - peaks[0] < x.length * 0.7 ||
+    sd(good) / mean(good) > 0.16
+  )
+    return { ...result, reason: 'Irregular peaks' }
+  if (Math.abs(interval - freq) > Math.max(5, freq * 0.065))
+    return { ...result, reason: 'Peak and frequency mismatch' }
+  return {
+    ...result,
+    bpm: freq,
+    quality: Math.round(100 * Math.min(1, strength / 0.66) * regularity),
+  }
+}
+
+export function analyze(frames, mode) {
+  const t0 = frames[0].t,
+    duration = frames.at(-1).t - t0
+  const fps = (frames.length - 1) / duration,
+    face = mode === 'face'
+  const reject = (reason) => ({ reason, fps, t0 })
+  if (duration < 1) return reject('Collecting')
+  const gaps = frames.slice(1).map((p, i) => p.t - frames[i].t)
+  if (
+    fps < 12 ||
+    gaps.some((g) => g <= 0 || g > 0.35) ||
+    sd(gaps) > mean(gaps) * 0.65
+  )
+    return reject('Unstable frame timing')
+  const rows = uniform(frames)
+  const candidates = []
+  for (let region = 0; region < (face ? 3 : 1); region++) {
+    const rgb = rows.map((row) => row.slice(region * 3, region * 3 + 3))
+    for (const channel of face ? [1] : [1, 0, 2]) {
+      const valid = rgb.filter((p) =>
+        face
+          ? p.every((x) => x > 12 && x < 249)
+          : p[channel] > 8 && p[channel] < 249,
+      )
+      if (valid.length < 0.94 * rgb.length) continue
+      const signal = project(rgb, face, channel)
+      candidates.push({
+        region,
+        channel,
+        signal,
+        ...(duration >= 15 ? estimate(signal, t0) : { reason: 'Collecting' }),
+      })
+    }
+  }
+  if (!candidates.length) return reject('Too dark or clipped')
+  candidates.sort(
+    (a, b) =>
+      (b.quality || 0) - (a.quality || 0) ||
+      (b.strength || 0) - (a.strength || 0),
+  )
+  const best = candidates[0]
+  const result = { ...best, fps, t0 }
+  if (face && best.bpm) {
+    const pair = candidates.find(
+      (a) =>
+        a.bpm &&
+        candidates.some((b) => a !== b && Math.abs(a.bpm - b.bpm) <= 5),
+    )
+    if (!pair)
+      return {
+        ...result,
+        bpm: null,
+        quality: 0,
+        reason: 'Facial regions disagree or weak',
+      }
+    Object.assign(result, pair)
+  }
+  if (result.bpm) result.reason = 'Accepted'
+  return result
+}
+
+export function disturbance(previous, current, mode) {
+  const rgb = current.rgb
+  if (mode === 'finger' && (rgb[0] < 60 || rgb[0] < 1.12 * rgb[1]))
+    return 'Cover rear lens with fingertip'
+  if (!previous) return ''
+  const changes = rgb.map(
+    (v, i) => (v - previous.rgb[i]) / Math.max(40, previous.rgb[i]),
+  )
+  if (Math.abs(mean(changes)) > 0.105) return 'Brightness changed'
+  if (sd(changes) > 0.075 || current.motion > 18) return 'Movement detected'
+  return ''
+}
