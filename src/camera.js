@@ -11,9 +11,11 @@ export async function openCamera(mode, id) {
   const select =
     mode === 'finger'
       ? { facingMode: { exact: 'environment' } }
-      : id
-        ? { deviceId: { exact: id } }
-        : { facingMode: { ideal: 'user' } }
+      : id === 'rear'
+        ? { facingMode: { exact: 'environment' } }
+        : id
+          ? { deviceId: { exact: id } }
+          : { facingMode: { ideal: 'user' } }
   return navigator.mediaDevices.getUserMedia({
     audio: false,
     video: {

@@ -133,6 +133,7 @@ function Dashboard() {
           <option value="">
             {face ? 'Default / front camera' : 'Rear camera'}
           </option>
+          {face && <option value="rear">Rear camera (no flash)</option>}
           {face &&
             m.devices
               .filter((x) => x.deviceId)
@@ -165,7 +166,7 @@ function Dashboard() {
             <p>
               {face
                 ? 'Center your face in the oval. Keep the boxes on your forehead and cheeks.'
-                : 'Cover the rear lens and flash gently with a fingertip. Flash shuts off after 25 seconds.'}
+                : 'Rest one fingertip over the rear lens and flash without pressing. Stop if warm. Flash cuts off at 25 s.'}
             </p>
           </fieldset>
         </div>

@@ -1,10 +1,10 @@
 export function release(stream) {
   for (const track of stream?.getTracks() || []) {
-    if (track.getSettings?.().torch) {
-      try {
+    try {
+      if (track.getSettings?.().torch) {
         track.applyConstraints({ advanced: [{ torch: false }] }).catch(() => {})
-      } catch {}
-    }
+      }
+    } catch {}
     track.stop()
   }
 }

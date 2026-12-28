@@ -106,3 +106,17 @@ for (const action of ['cutoff', 'manual', 'unsupported', 'unconfirmed'])
     assert.equal(expired, action === 'cutoff')
     assert.ok(!timer)
   })
+test('release stops every track even if a camera rejects settings access', async () => {
+  const { release } = await import('./src/torchSafety.js')
+  let stops = 0
+  const track = {
+    getSettings() {
+      throw Error('disconnected')
+    },
+    stop() {
+      stops++
+    },
+  }
+  release({ getTracks: () => [track, track] })
+  assert.equal(stops, 2)
+})

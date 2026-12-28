@@ -4,7 +4,8 @@ import { guard, release } from './torchSafety.js'
 import { newSession } from './session.js'
 
 export function useMonitor() {
-  const video = useRef(),
+  const cooldown = useRef(0),
+    video = useRef(),
     active = useRef(),
     session = useRef()
   const [mode, setMode] = useState('face'),
@@ -22,6 +23,7 @@ export function useMonitor() {
   function stop(message = 'Stopped') {
     const run = active.current
     active.current = null
+    if (run?.lit) cooldown.current = Date.now() + 15000
     run?.guard?.stop()
     clearTimeout(run?.timeout)
     run?.cancel?.()
@@ -44,16 +46,27 @@ export function useMonitor() {
     }
     document.addEventListener('visibilitychange', hide)
     window.addEventListener('pagehide', leave)
+    document.addEventListener('freeze', leave)
     navigator.mediaDevices?.addEventListener?.('devicechange', refresh)
     refresh()
     return () => {
       leave()
       document.removeEventListener('visibilitychange', hide)
       window.removeEventListener('pagehide', leave)
+      document.removeEventListener('freeze', leave)
       navigator.mediaDevices?.removeEventListener?.('devicechange', refresh)
     }
   }, [])
   async function start() {
+    if (document.hidden || active.current) return
+    if (mode === 'finger' && Date.now() < cooldown.current) {
+      setStatus(
+        'Let the flash cool. Retry in ' +
+          Math.ceil((cooldown.current - Date.now()) / 1000) +
+          ' s.',
+      )
+      return
+    }
     reset()
     const run = (active.current = {})
     const current = () => active.current === run
@@ -82,6 +95,7 @@ export function useMonitor() {
       await el.play()
       if (!current()) return
       if (mode === 'finger') {
+        run.lit = true
         await run.guard.illuminate()
         if (!current()) return
         setTorch('On')
@@ -103,6 +117,10 @@ export function useMonitor() {
       function frame(now, meta) {
         if (!current()) return
         try {
+          if (document.hidden || track.readyState === 'ended')
+            return fail('Camera interrupted. Start again.')
+          if (mode === 'finger' && !track.getSettings().torch)
+            return fail('Flashlight interrupted. Use Face Camera.')
           const stamp = meta?.mediaTime ?? el.currentTime
           if (stamp > previous && el.readyState >= 2) {
             watchdog(2300)
