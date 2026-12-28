@@ -271,6 +271,56 @@ function faceConsensus(candidates, t0, fps) {
   }
 }
 
+// A blue-channel exposure shift can overwhelm POS. Use short log-color
+// differences, with soft clipping based on each region's typical variation.
+function robustDelta(x) {
+  const d = x.map(
+    (_, i) => x[Math.min(x.length - 1, i + 3)] - x[Math.max(0, i - 3)],
+  )
+  const scale = Math.max(1e-7, 1.4826 * median(d.map(Math.abs)))
+  return d.map((v) => scale * Math.tanh(v / scale))
+}
+
+function amplitude(delta, bpm) {
+  const step = (2 * Math.PI * bpm) / (60 * rate)
+  let a = 0,
+    b = 0
+  for (let i = 0; i < delta.length; i++) {
+    a += delta[i] * Math.cos(i * step)
+    b += delta[i] * Math.sin(i * step)
+  }
+  return Math.hypot(a, b) / delta.length
+}
+
+function faceEstimate(candidates, rows, t0, fps) {
+  const pos = faceConsensus(candidates, t0, fps)
+  if (pos.bpm || candidates.length < 2) return pos
+  const alternatives = []
+  for (const { region } of candidates) {
+    const red = rows.map((p) => Math.log(Math.max(1, p[region * 3])))
+    const green = rows.map((p) => Math.log(Math.max(1, p[region * 3 + 1])))
+    const delta = robustDelta(green.map((g, i) => g - 0.5 * red[i]))
+    const signal = delta.map((_, i) =>
+      taps.reduce((s, h, k) => s + h * (delta[i + k - 36] || 0), 0),
+    )
+    const r = estimate(signal, t0, 'periodicity')
+    if (r.strength >= 0.08)
+      alternatives.push({ region, signal, red, green, ...r })
+  }
+  if (alternatives.length < 2) return pos
+  const combined = faceConsensus(alternatives, t0, fps)
+  if (!combined.bpm) return pos
+  // Shared exposure flicker alone is not evidence of a pulse.
+  const used = combined.region.split('+').map(Number)
+  for (const { region, red, green } of alternatives) {
+    if (!used.includes(region)) continue
+    const g = amplitude(robustDelta(green), combined.bpm)
+    const r = amplitude(robustDelta(red), combined.bpm)
+    if (g < 0.0001 || g < 1.15 * r) return pos
+  }
+  return { ...combined, channel: 'Green-red' }
+}
+
 export function analyze(frames, mode, algorithm = 'baseline') {
   const t0 = frames[0].t,
     duration = frames.at(-1).t - t0
@@ -324,7 +374,7 @@ export function analyze(frames, mode, algorithm = 'baseline') {
       (b.strength || 0) - (a.strength || 0),
   )
   if (face && algorithm === 'periodicity' && duration >= 15)
-    return faceConsensus(candidates, t0, fps)
+    return faceEstimate(candidates, rows, t0, fps)
   const best = candidates[0]
   const result = { ...best, fps, t0 }
   if (

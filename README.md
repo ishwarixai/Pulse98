@@ -2,16 +2,16 @@
 
 [Open the live app](https://pulse98.vercel.app/) · [Physical testing protocol](VALIDATION.md) · [Source](https://github.com/ishwarixai/Pulse98)
 
-Pulse98 estimates pulse rate from a camera in a Windows 98-style browser window. It can sample a fingertip under a phone's rear light or look for small changes in facial color. The display stays at `---` when the signal fails its checks. A validation mode pairs timed readings with a separate reference instrument.
+Pulse98 estimates pulse rate from your camera, entirely in the browser. It can sample a fingertip under a phone's rear light or look for small changes in facial color. The display stays at `---` when the signal fails its checks. A validation mode pairs timed readings with a separate reference instrument.
 
 **Experimental and non-diagnostic.** No physical validation results are available. Do not use Pulse98 for medical decisions. A plausible result can be wrong. Stop immediately if your device feels uncomfortable. The app cannot measure temperature.
 
 ![Pulse98 desktop dashboard before capture](docs/dashboard.png)
 
 <details>
-<summary>Mobile layout with validation enabled</summary>
+<summary>Mobile layout</summary>
 
-<img src="docs/mobile.png" width="390" alt="Pulse98 validation controls at phone width">
+<img src="docs/mobile.png" width="390" alt="Pulse98 controls at phone width">
 
 Both screenshots show the deployed app idle in Chrome. The narrow view is a resized desktop viewport.
 </details>
@@ -19,16 +19,16 @@ Both screenshots show the deployed app idle in Chrome. The narrow view is a resi
 ## Taking a reading
 
 1. Open the HTTPS link directly. Choose Face Camera or Fingertip and press Start. Allow video access. Pulse98 does not request audio.
-2. For **Face Camera**, keep still in steady diffuse light. Align your forehead and cheeks with the three cyan boxes. A local eye-band template follows small translations after alignment. It does not detect faces, rotation or changes in distance. For a different camera, stop, choose a device and restart. More labels may appear after permission is granted.
+2. For **Face Camera**, keep still in steady diffuse light. Align your forehead and cheeks with the three orange boxes. A local eye-band template follows small translations after alignment. It does not detect faces, rotation or changes in distance. For a different camera, stop, choose a device in Settings and restart. More labels may appear after permission is granted.
 3. For **Fingertip**, gently cover the rear lens and light with one fingertip. Do not squeeze. The app requires browser-reported torch capability and confirmation after activation. If either is missing, switch to Face Camera.
 4. Keep still throughout capture. The default fingertip estimator can evaluate after 10 uninterrupted seconds. Face and baseline modes require 15 seconds. The graphs scale independently. Quality reflects spectral concentration and regularity of peak spacing, with additional autocorrelation weighting for the default fingertip estimator. It is a signal measure, not the probability that a reading is correct. Window peaks count waveform maxima and can include artifacts.
-5. Stop freezes the last analysis. Export session or diagnostic data before changing settings, resetting or starting again.
+5. Stop freezes the last analysis. Open Signal details and export session or diagnostic data before changing settings, resetting or starting again.
 
 Stop & flash off releases the camera immediately. A 25-second timer starts before requesting the torch. A 15-second pause between torch attempts discourages rapid reuse but cannot guarantee thermal safety. Browser timers can be delayed. Stop for heat or discomfort even if time remains. Visibility changes, page exit, camera mute, track loss and missing frames also trigger shutdown.
 
 ## Validation
 
-Enable Validation mode and follow [VALIDATION.md](VALIDATION.md). Each Start captures one trial of about 20 seconds and automatically stops. Compare the saved interval with the mean pulse rate from a time-aligned reference log. Enter that mean in the matching history row. A rejected attempt stays in history even without a reference.
+Enable Reference check and follow [VALIDATION.md](VALIDATION.md). Fingertip trials stop at 20 seconds. Face trials allow up to 40 seconds to capture 20 uninterrupted seconds after camera startup or a movement reset. Compare the saved interval with the mean pulse rate from a time-aligned reference log. Enter that mean in the matching history row. A rejected attempt stays in history even without a reference.
 
 For paired app and reference values A and R, the signed difference is d = A − R. Each row reports |d| and 100 |d| / R. After at least two matched readings per method and estimator, the app displays
 
@@ -53,7 +53,7 @@ The shared pipeline runs about twice per second.
 3. Scan a Hann-windowed discrete Fourier transform from 42 to 210 BPM at 1 BPM steps. The grid spacing is not a precision guarantee. Separately estimate BPM from peak spacing and check regularity and agreement with the spectral maximum.
 4. **Original baseline** retains the original estimator. **Periodicity check**, the default, also computes normalized autocorrelation at lag round(24 × 60 / BPM) in each half of the filtered window. Both values must reach 0.35. For fingertip windows shorter than 15 seconds, both must reach 0.50 and spectral concentration must reach 0.32 instead of 0.24. Conflicting accepted fingertip channels suppress the result. This experimental threshold can reject a rhythm concentrated in just one part of the recording. It may also reject genuine variable rhythms.
 
-The short windows make a targeted Fourier scan practical. The added correlation check scales linearly with sample count. Narrowing a filter around an early estimate risks reinforcing an artifact. The default face estimator first checks broad-band POS peaks for agreement across at least two regions. It scales each agreeing signal by its median absolute amplitude, limits transient spikes and averages the signals. One of three overlapping bands removes out-of-band noise before the usual spectral, peak-spacing and split-window checks. The final frequency must also agree with the contributing regions. Other priorities include characterizing motion, exposure changes, different skin tones, hardware differences and rejection rates across lighting conditions.
+The short windows make a targeted Fourier scan practical. The added correlation check scales linearly with sample count. Narrowing a filter around an early estimate risks reinforcing an artifact. The default face estimator first checks broad-band POS peaks for agreement across at least two regions. It scales each agreeing signal by its median absolute amplitude, limits transient spikes and averages the signals. One of three overlapping bands removes out-of-band noise before the usual spectral, peak-spacing and split-window checks. The final frequency must also agree with the contributing regions. If POS fails, a second pass analyzes changes in log green minus half log red. It limits transient changes, requires agreement across regions and checks for stronger green than red modulation at the estimated frequency to reduce exposure artifacts. Other priorities include characterizing motion, exposure changes, different skin tones, hardware differences and rejection rates across lighting conditions.
 
 ## Architecture and data handling
 

@@ -359,3 +359,42 @@ test('front to torch to webcam restart releases each stream and only requests to
   assert.equal(calls[3].video.facingMode.ideal, 'user')
   assert.match(cameraError({ name: 'NotAllowedError' }), /denied/)
 })
+test('face reference clock waits for stable frames, fingertip keeps its fixed cutoff', () => {
+  const face = newSession('face', 'periodicity', true)
+  const finger = newSession('finger', 'periodicity', true)
+  function sample(t, motion = 0) {
+    return { t, motion, rgb: [180, 125, 91, 170, 127, 97, 174, 123, 91] }
+  }
+  face.frame(sample(0))
+  finger.frame(sample(0))
+  face.frame(sample(0.1, 30))
+  finger.frame(sample(0.1, 30))
+  for (let i = 2; i <= 200; i++) face.frame(sample(i / 10))
+  assert.ok(!face.frame(sample(20.1), true).complete)
+  assert.ok(face.frame(sample(20.2)).complete)
+  assert.ok(finger.frame(sample(20)).complete)
+  assert.ok(face.frame(sample(40, 30)).complete)
+})
+test('green-red fallback rejects shared flicker and recovers pulse with noisy blue', () => {
+  const rows = frames([86, 86, 86]).map(({ t }) => {
+    const rgb = [0, 1, 2].flatMap((k) => [
+      170 + 2.5 * Math.sin(t * (4.7 + k * 2.5)),
+      114 + 1.1 * Math.sin((t * 86 * Math.PI) / 30),
+      92 + 6 * Math.sin(t * (5 + k * 2.5)),
+    ])
+    return { rgb, t }
+  })
+  const r = analyze(rows, 'face', 'periodicity')
+  assert.equal(r.channel, 'Green-red')
+  assert.equal(r.bpm, 86)
+  const light = rows.map(({ t, rgb }) => ({
+    t,
+    rgb: rgb.map((v, k) =>
+      k % 3 === 2
+        ? v
+        : (k % 3 === 0 ? 170 : 114) *
+          (1 + 0.01 * Math.sin((t * 86 * Math.PI) / 30)),
+    ),
+  }))
+  assert.ok(!analyze(light, 'face', 'periodicity').bpm)
+})

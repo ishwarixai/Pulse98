@@ -120,7 +120,11 @@ export function useMonitor() {
         setTorch('On')
       }
       const sample = sampler(el, mode)
-      const capture = (session.current = newSession(mode, algorithm))
+      const capture = (session.current = newSession(
+        mode,
+        algorithm,
+        validation,
+      ))
       let origin,
         previous = -1
       function next() {
@@ -145,13 +149,9 @@ export function useMonitor() {
             if (origin === undefined) setStatus('Recording')
             origin ??= stamp
             previous = stamp
-            const complete = validation && stamp - origin >= 20
-            const view = capture.frame(
-              { ...sample(), t: stamp - origin },
-              complete,
-            )
+            const view = capture.frame({ ...sample(), t: stamp - origin })
             if (validation && view) run.trialView = view
-            if (complete) {
+            if (view?.complete) {
               run.complete = true
               setData(view)
               return stop('Trial complete. Enter reference below.')

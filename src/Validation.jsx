@@ -121,15 +121,17 @@ export function Validation({ history, setHistory, mode, algorithm }) {
   return (
     <fieldset className="validation">
       <legend>
-        Reference comparison · {mode} · {algorithm}
+        Reference check · {mode === 'face' ? 'Face camera' : 'Fingertip'}
       </legend>
       <p>
-        Start runs one 20 s trial. Note the reference pulse over the same
-        interval. Enter its average after capture.
+        Record your reference pulse for 20 seconds and enter the average below.{' '}
+        {mode === 'face' &&
+          'If movement resets the timer, match the final interval shown. Capture stops after 40 seconds at most.'}
       </p>
       <p>
         {s.n} matched · {s.rejected} of {s.completed} completed trials rejected
-        ({fmt(s.rejectionRate)}%) · {s.interrupted} interrupted
+        {s.completed ? ' (' + fmt(s.rejectionRate) + '%)' : ''} ·{' '}
+        {s.interrupted} interrupted
       </p>
       {s.points ? (
         <Agreement s={s} />

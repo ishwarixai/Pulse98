@@ -1,6 +1,6 @@
 import { analyze, disturbance, rate, minimumSeconds } from './signal.js'
 
-export function newSession(mode, algorithm = 'baseline') {
+export function newSession(mode, algorithm = 'baseline', timed = false) {
   let window = [],
     previous,
     last = -Infinity,
@@ -11,7 +11,8 @@ export function newSession(mode, algorithm = 'baseline') {
   const rows = []
   const minimum = minimumSeconds(mode, algorithm)
   let marked = []
-  let ready = false
+  let ready = false,
+    cleanStart
   function frame(sample, force = false) {
     const { t, rgb } = sample
     const issue = disturbance(previous, sample, mode)
@@ -56,10 +57,19 @@ export function newSession(mode, algorithm = 'baseline') {
     }
     rows.push(row)
     previous = sample
-    if (!issue) window.push({ ...sample, row })
+    if (issue) cleanStart = undefined
+    else {
+      cleanStart ??= t
+      window.push({ ...sample, row })
+    }
+    // The clock depends only on capture conditions, never on the estimated BPM.
+    const cleanTime = t - (cleanStart ?? t)
+    const complete =
+      timed && (mode === 'face' ? cleanTime >= 20 || t >= 40 : t >= 20)
     while (window.length && t - window[0].t > 20) window.shift()
     const enough = window.length > 1 && t - window[0].t >= minimum
     const update =
+      complete ||
       enough !== ready ||
       force === true ||
       t - last >= 0.5 ||
@@ -119,6 +129,8 @@ export function newSession(mode, algorithm = 'baseline') {
     if (update)
       return {
         ...row,
+        complete,
+        cleanTime,
         count,
         seconds: t - (window[0]?.t ?? t),
         signal: result.signal || [],
