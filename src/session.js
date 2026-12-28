@@ -37,6 +37,8 @@ export function newSession(mode, algorithm = 'baseline') {
       rightG: rgb[7],
       rightB: rgb[8],
       motion: sample.motion,
+      offsetX: sample.offsetX,
+      offsetY: sample.offsetY,
       clippedR: sample.clipped?.[0],
       clippedG: sample.clipped?.[1],
       clippedB: sample.clipped?.[2],

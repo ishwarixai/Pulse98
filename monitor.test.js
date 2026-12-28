@@ -246,3 +246,116 @@ test('short PPG rejects noisy, clipped, conflicting and flat channels', () => {
     assert.ok(!analyze(rows, 'finger', 'periodicity').bpm)
   assert.match(analyze(conflict, 'finger', 'periodicity').reason, /disagree/)
 })
+
+import { makeTracker, openCamera, cameraError } from './src/camera.js'
+
+test('face fusion recovers a shared pulse with drift, jitter and a conflicting cheek', () => {
+  const data = frames([84, 84, 137], true)
+  let seed = 123
+  for (const frame of data) {
+    frame.rgb = frame.rgb.map(
+      (v, k) =>
+        v +
+        0.8 * Math.sin(frame.t * 0.6 + k) +
+        0.7 * ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5),
+    )
+  }
+  const r = analyze(data, 'face', 'periodicity')
+  assert.ok(Math.abs(r.bpm - 84) <= 1)
+  assert.ok(r.quality > 0 && r.quality <= 100)
+  assert.equal(r.region, '0+1')
+  assert.ok(r.peaks.length >= 20)
+  assert.equal(
+    analyze(data.slice(0, 300), 'face', 'periodicity').bpm,
+    undefined,
+  )
+})
+test('face rejects uncorrelated noise, illumination alone, clipping, disagreement and motion', () => {
+  let seed = 41
+  const raw = frames([0, 0, 0])
+  const noise = raw.map((f) => ({
+    ...f,
+    rgb: f.rgb.map(
+      (x) => x + 5 * ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5),
+    ),
+  }))
+  const flicker = raw.map((f) => ({
+    ...f,
+    rgb: f.rgb.map((x) => x * (1 + 0.07 * Math.sin(8 * f.t))),
+  }))
+  const clipped = raw.map((f) => ({ ...f, rgb: Array(9).fill(255) }))
+  for (const data of [raw, noise, flicker, clipped, frames([71, 95, 121])])
+    assert.ok(!analyze(data, 'face', 'periodicity').bpm)
+  assert.match(disturbance(null, { rgb: Array(9).fill(10) }, 'face'), /dark/)
+  assert.match(
+    disturbance(raw[0], { ...raw[1], motion: 25 }, 'face'),
+    /Movement/,
+  )
+  assert.match(disturbance(raw[0], raw[30], 'face'), /gap/)
+})
+test('face tracker follows a small translation and stays centered on blank frames', () => {
+  const n = 288
+  const pixels = new Uint8ClampedArray(n * n * 4)
+  let seed = 38
+  for (let i = 1; i < pixels.length; i += 4)
+    pixels[i] = (seed = (seed * 16807) % 2147483647) % 256
+  const moved = new Uint8ClampedArray(pixels.length)
+  const shift = 4 * (n + 2)
+  moved.set(pixels.subarray(0, pixels.length - shift), shift)
+  const track = makeTracker(n)
+  for (let i = 0; i < 30; i++) track(pixels)
+  track(moved)
+  track(moved)
+  assert.deepEqual(track(moved), [2, 1])
+  const blank = makeTracker(n)
+  pixels.fill(60)
+  for (let i = 0; i < 36; i++) assert.deepEqual(blank(pixels), [0, 0])
+})
+test('front to torch to webcam restart releases each stream and only requests torch on finger', async () => {
+  const calls = [],
+    lights = [],
+    stops = []
+  const browser = {
+    isSecureContext: true,
+    navigator: {
+      mediaDevices: {
+        async getUserMedia(options) {
+          const i = calls.push(options) - 1
+          let lit = false
+          const track = {
+            getCapabilities: () => ({ torch: true }),
+            getSettings: () => ({ torch: lit }),
+            applyConstraints: async (c) => {
+              lit = c.advanced[0].torch
+              lights.push([i, lit])
+            },
+            stop: () => stops.push(i),
+          }
+          return { getTracks: () => [track], getVideoTracks: () => [track] }
+        },
+      },
+    },
+  }
+  for (const [mode, id] of [
+    ['face', ''],
+    ['finger', ''],
+    ['face', 'camera2'],
+    ['face', ''],
+  ]) {
+    const capture = guard(await openCamera(mode, id, browser), () =>
+      assert.fail('unexpected cutoff'),
+    )
+    if (mode === 'finger') await capture.illuminate()
+    capture.stop()
+  }
+  assert.deepEqual(stops, [0, 1, 2, 3])
+  assert.deepEqual(lights, [
+    [1, true],
+    [1, false],
+  ])
+  assert.equal(calls[0].video.facingMode.ideal, 'user')
+  assert.equal(calls[1].video.facingMode.exact, 'environment')
+  assert.equal(calls[2].video.deviceId.exact, 'camera2')
+  assert.equal(calls[3].video.facingMode.ideal, 'user')
+  assert.match(cameraError({ name: 'NotAllowedError' }), /denied/)
+})

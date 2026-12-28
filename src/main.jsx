@@ -80,8 +80,8 @@ function Preview({ m }) {
             {regions.map(([x, y, w, h]) => (
               <rect
                 key={x}
-                x={x * 100}
-                y={y * 100}
+                x={(1 - x - w - (live ? m.data.offsetX || 0 : 0)) * 100}
+                y={(y + (live ? m.data.offsetY || 0 : 0)) * 100}
                 width={w * 100}
                 height={h * 100}
                 fill="#00ffff22"
@@ -191,7 +191,7 @@ function Dashboard() {
             <Preview m={m} />
             <p>
               {face
-                ? 'Center your face in the oval. Keep the boxes on your forehead and cheeks.'
+                ? 'Face a steady light. Center your face in the oval with boxes on bare forehead and cheeks. Stay still for 20–30 s.'
                 : 'Before Start, cover the rear lens and flash lightly. Keep still. Stop if warm. Flash cuts off at 25 s.'}
             </p>
           </fieldset>

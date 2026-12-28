@@ -8,12 +8,22 @@ const sd = (a) => {
   return Math.sqrt(mean(a.map((x) => (x - m) ** 2)))
 }
 const median = (a) => [...a].sort((a, b) => a - b)[Math.floor(a.length / 2)]
-const taps = Array.from({ length: 73 }, (_, i) => {
-  const k = i - 36
-  const lp = (f) =>
-    k ? Math.sin((2 * Math.PI * f * k) / rate) / (Math.PI * k) : (2 * f) / rate
-  return (lp(3.85) - lp(0.52)) * (0.5 + 0.5 * Math.cos((Math.PI * k) / 36))
-})
+function bandpass(low, high) {
+  return Array.from({ length: 73 }, (_, i) => {
+    const k = i - 36
+    const lp = (f) =>
+      k
+        ? Math.sin((2 * Math.PI * f * k) / rate) / (Math.PI * k)
+        : (2 * f) / rate
+    return (lp(high) - lp(low)) * (0.5 + 0.5 * Math.cos((Math.PI * k) / 36))
+  })
+}
+const taps = bandpass(0.52, 3.85)
+const faceBands = [
+  bandpass(0.65, 1.95),
+  bandpass(1.35, 2.85),
+  bandpass(2.15, 3.8),
+]
 function uniform(frames) {
   let j = 1
   return Array.from(
@@ -196,6 +206,71 @@ function estimate(signal, t0, algorithm, finger = false) {
   }
 }
 
+// Combine only regions whose independently estimated spectral peaks agree.
+// Normalizing before averaging prevents a noisy, high-amplitude ROI dominating.
+function faceConsensus(candidates, t0, fps) {
+  const usable = candidates.filter((c) => c.freq && c.strength >= 0.05)
+  const groups = usable.map((a) =>
+    usable.filter((b) => b.freq >= a.freq && b.freq - a.freq <= 5),
+  )
+  const group = groups.sort(
+    (a, b) =>
+      b.length - a.length ||
+      mean(b.map((c) => c.strength)) - mean(a.map((c) => c.strength)),
+  )[0]
+  const fail = (reason) => ({
+    ...candidates[0],
+    fps,
+    t0,
+    bpm: null,
+    quality: 0,
+    reason,
+  })
+  if (!usable.length)
+    return fail('Weak color signal. Improve front lighting and keep still.')
+  if (!group || group.length < 2)
+    return fail('Regions disagree. Center your face and hold still.')
+  // Bound isolated excursions using a robust scale. Require spatial
+  // agreement before the second filter can remove noise outside the selected band.
+  const normalized = group.map((c) => {
+    const scale = Math.max(0.00015, 1.4826 * median(c.signal.map(Math.abs)))
+    return c.signal.map((v) => Math.max(-3, Math.min(3, v / scale)))
+  })
+  const combined = normalized[0].map((_, i) =>
+    mean(normalized.map((x) => x[i])),
+  )
+  const center = median(group.map((c) => c.freq))
+  const kernel = faceBands[center <= 100 ? 0 : center <= 150 ? 1 : 2]
+  const signal = combined.map((_, i) =>
+    kernel.reduce((s, h, k) => s + h * (combined[i + k - 36] || 0), 0),
+  )
+  const result = estimate(signal, t0, 'periodicity')
+  if (result.bpm && group.some((c) => Math.abs(c.freq - result.bpm) > 5))
+    return fail('Regions disagree. Keep the boxes on bare skin.')
+  const correlation =
+    result.correlation ?? periodicity(signal.slice(6, -6), center)
+  const quality = result.bpm
+    ? Math.round(result.quality * Math.sqrt(Math.max(0, correlation)))
+    : 0
+  const reason = result.bpm
+    ? 'Accepted'
+    : result.reason + '. Hold still in steady front light.'
+  return {
+    ...result,
+    t0,
+    fps,
+    signal,
+    quality,
+    correlation,
+    region: group
+      .map((c) => c.region)
+      .sort()
+      .join('+'),
+    channel: 'POS',
+    reason,
+  }
+}
+
 export function analyze(frames, mode, algorithm = 'baseline') {
   const t0 = frames[0].t,
     duration = frames.at(-1).t - t0
@@ -248,6 +323,8 @@ export function analyze(frames, mode, algorithm = 'baseline') {
       (b.quality || 0) - (a.quality || 0) ||
       (b.strength || 0) - (a.strength || 0),
   )
+  if (face && algorithm === 'periodicity' && duration >= 15)
+    return faceConsensus(candidates, t0, fps)
   const best = candidates[0]
   const result = { ...best, fps, t0 }
   if (
@@ -283,6 +360,15 @@ export function disturbance(previous, current, mode) {
   const rgb = current.rgb
   if (mode === 'finger' && (rgb[0] < 60 || rgb[0] < 1.12 * rgb[1]))
     return 'Cover rear lens with fingertip'
+  if (mode === 'face') {
+    const greens = [rgb[1], rgb[4], rgb[7]]
+    if (greens.filter((v) => v < 25).length >= 2)
+      return 'Too dark. Face a steady light.'
+    if (greens.filter((v) => v > 240).length >= 2)
+      return 'Too bright. Avoid glare.'
+    if (previous && current.t - previous.t > 0.35)
+      return 'Frame gap. Keep this tab active.'
+  }
   if (!previous) return ''
   const changes = rgb.map(
     (v, i) => (v - previous.rgb[i]) / Math.max(40, previous.rgb[i]),
