@@ -10,7 +10,7 @@ export function csv(rows, keys = Object.keys(rows[0])) {
     )
     .join('\r\n')
 }
-export function download(rows, summary) {
+export function download(rows, summary, name) {
   const data = summary
     ? csv(
         rows.filter((r) => r.analysis),
@@ -23,7 +23,7 @@ export function download(rows, summary) {
   const link = document.createElement('a')
   link.href = url
   link.download =
-    (summary ? 'session' : 'diagnostic') + '-' + Date.now() + '.csv'
+    (name || (summary ? 'session' : 'diagnostic')) + '-' + Date.now() + '.csv'
   document.body.append(link)
   link.click()
   link.remove()

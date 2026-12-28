@@ -1,3 +1,4 @@
+import { Validation } from './Validation.jsx'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { useMonitor } from './useMonitor.js'
@@ -144,6 +145,17 @@ function Dashboard() {
               ))}
         </select>
       </section>
+      <div className="options">
+        <label>
+          <input
+            type="checkbox"
+            checked={m.validation}
+            disabled={running}
+            onChange={(e) => m.setValidation(e.target.checked)}
+          />{' '}
+          Validation mode · 20 s trial
+        </label>
+      </div>
       <div className="columns">
         <div>
           <fieldset>
@@ -246,6 +258,7 @@ function Dashboard() {
             : ''}
         </footer>
       </section>
+      {m.validation && <Validation {...m} algorithm="baseline" />}
       <aside>
         Experimental only. Do not use for medical decisions. Stop if the device
         feels uncomfortable.

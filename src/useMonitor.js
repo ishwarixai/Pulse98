@@ -1,9 +1,23 @@
+import { trial } from './validation.js'
 import { useRef, useState, useEffect } from 'react'
 import { openCamera, sampler, cameraError } from './camera.js'
 import { guard, release } from './torchSafety.js'
 import { newSession } from './session.js'
 
 export function useMonitor() {
+  const [validation, setValidation] = useState(false)
+  const [history, setHistory] = useState(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem('pulse98') || '[]')
+    } catch {
+      return []
+    }
+  })
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('pulse98', JSON.stringify(history))
+    } catch {}
+  }, [history])
   const cooldown = useRef(0),
     video = useRef(),
     active = useRef(),
@@ -25,6 +39,10 @@ export function useMonitor() {
     active.current = null
     if (run?.lit) cooldown.current = Date.now() + 15000
     run?.guard?.stop()
+    if (run?.trialView) {
+      const item = trial(run.trialView, run.complete, message)
+      setHistory((list) => [item, ...list])
+    }
     clearTimeout(run?.timeout)
     run?.cancel?.()
     if (video.current) video.current.srcObject = null
@@ -126,7 +144,17 @@ export function useMonitor() {
             watchdog(2300)
             origin ??= stamp
             previous = stamp
-            const view = capture.frame({ ...sample(), t: stamp - origin })
+            const complete = validation && stamp - origin >= 20
+            const view = capture.frame(
+              { ...sample(), t: stamp - origin },
+              complete,
+            )
+            if (validation && view) run.trialView = view
+            if (complete) {
+              run.complete = true
+              setData(view)
+              return stop('Trial complete. Enter reference below.')
+            }
             if (view) setData(view)
           }
           next()
@@ -140,6 +168,10 @@ export function useMonitor() {
     }
   }
   return {
+    validation,
+    setValidation,
+    history,
+    setHistory,
     video,
     data,
     start,

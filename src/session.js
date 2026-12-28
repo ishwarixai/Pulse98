@@ -9,7 +9,7 @@ export function newSession(mode) {
     until = -1,
     warning = ''
   const rows = []
-  function frame(sample) {
+  function frame(sample, force = false) {
     const { t, rgb } = sample
     const issue = disturbance(previous, sample, mode)
     if (issue) {
@@ -49,7 +49,8 @@ export function newSession(mode) {
     previous = sample
     if (!issue) window.push({ ...sample, row })
     while (window.length && t - window[0].t > 20) window.shift()
-    const update = t - last >= 0.5 || (issue && issue !== result.reason)
+    const update =
+      force === true || t - last >= 0.5 || (issue && issue !== result.reason)
     if (update) {
       last = t
       result = window.length > 1 ? analyze(window, mode) : {}

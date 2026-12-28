@@ -120,3 +120,38 @@ test('release stops every track even if a camera rejects settings access', async
   release({ getTracks: () => [track, track] })
   assert.equal(stops, 2)
 })
+import { trial, match, summarize } from './src/validation.js'
+test('matched trial intervals, signed bias, agreement limits and rejection denominators', () => {
+  const v = {
+    timestamp: '2025-01-01T00:00:20.000Z',
+    mode: 'face',
+    seconds: 16,
+    t: 20,
+    bpm: 80,
+    quality: 50,
+  }
+  const a = trial(v, true)
+  assert.equal(a.start, '2025-01-01T00:00:04.000Z')
+  const rejected = trial({ ...v, bpm: null }, true)
+  const rows = [
+    match(a, 78),
+    match(a, 84),
+    match(rejected, 80),
+    trial(v, false, 'Stopped'),
+  ]
+  const s = summarize(rows)
+  assert.equal(s.n, 2)
+  assert.equal(s.interrupted, 1)
+  assert.equal(s.rejectionRate, 100 / 3)
+  assert.equal(s.bias, -1)
+  assert.equal(s.mae, 3)
+  assert.equal(s.rmse, Math.sqrt(10))
+  assert.equal(s.low, -1 - 1.96 * Math.sqrt(18))
+  assert.equal(s.within3, 50)
+  assert.equal(s.within5, 100)
+  assert.equal(rows[0].percentageError, 200 / 78)
+  assert.equal(rows[2].absoluteError, null)
+  assert.equal(summarize([rows[0]]).points, undefined)
+  assert.throws(() => match(a, 0))
+  assert.match(csv(rows), /percentageError/)
+})

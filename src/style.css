@@ -346,3 +346,38 @@ aside {
     font-size: 12px;
   }
 }
+.options {
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.validation {
+  margin: 10px 5px;
+}
+.agreement {
+  display: block;
+  width: min(100%, 500px);
+  font: 12px monospace;
+  background: white;
+  margin: 10px auto;
+}
+.entry {
+  margin-top: 10px;
+  background: #ddd;
+  padding: 10px;
+  line-height: 1.5;
+}
+.entry input {
+  width: 76px;
+  font-size: 16px;
+  padding: 5px;
+}
+.validation button {
+  margin: 3px;
+  padding: 0 8px;
+}
+.validation h4 {
+  margin: 12px 0 4px;
+}
