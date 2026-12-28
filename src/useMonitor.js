@@ -121,7 +121,6 @@ export function useMonitor() {
       }
       const sample = sampler(el, mode)
       const capture = (session.current = newSession(mode, algorithm))
-      setStatus('Recording')
       let origin,
         previous = -1
       function next() {
@@ -143,6 +142,7 @@ export function useMonitor() {
           const stamp = meta?.mediaTime ?? el.currentTime
           if (stamp > previous && el.readyState >= 2) {
             watchdog(2300)
+            if (origin === undefined) setStatus('Recording')
             origin ??= stamp
             previous = stamp
             const complete = validation && stamp - origin >= 20
