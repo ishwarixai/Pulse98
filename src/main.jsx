@@ -1,3 +1,4 @@
+import { minimumSeconds } from './signal.js'
 import { Validation } from './Validation.jsx'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
@@ -98,6 +99,7 @@ function Preview({ m }) {
 function Dashboard() {
   const m = useMonitor(),
     { data: d, running, mode, reset } = m
+  const minimum = minimumSeconds(mode, m.algorithm)
   const face = mode === 'face',
     time = Math.floor(d.t || 0)
   const fmt = (n) => String(n).padStart(2, '0')
@@ -181,7 +183,7 @@ function Dashboard() {
               <div className="bar inset">
                 <div style={{ width: (d.quality || 0) + '%' }} />
               </div>
-              {d.quality ? d.quality + '%' : '—'}
+              {d.quality || d.spectralStrength != null ? d.quality + '%' : '—'}
             </div>
           </fieldset>
           <fieldset>
@@ -190,7 +192,7 @@ function Dashboard() {
             <p>
               {face
                 ? 'Center your face in the oval. Keep the boxes on your forehead and cheeks.'
-                : 'Rest one fingertip over the rear lens and flash without pressing. Stop if warm. Flash cuts off at 25 s.'}
+                : 'Before Start, cover the rear lens and flash lightly. Keep still. Stop if warm. Flash cuts off at 25 s.'}
             </p>
           </fieldset>
         </div>
@@ -263,10 +265,12 @@ function Dashboard() {
           {m.status}
           {d.reason ? ' · ' + d.reason : ''}
           {running && d.reason === 'Collecting'
-            ? ' (' + Math.floor(d.seconds) + ' / 15 s minimum)'
+            ? ' (' + Math.floor(d.seconds) + ' / ' + minimum + ' s minimum)'
             : ''}
           {m.status === 'Ready'
-            ? ' · Hold still in steady light for at least 15 seconds.'
+            ? ' · Hold still in steady light for at least ' +
+              minimum +
+              ' seconds.'
             : ''}
         </footer>
       </section>

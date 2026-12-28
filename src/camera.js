@@ -63,6 +63,7 @@ export function sampler(video, mode) {
     )
     const pixels = ctx.getImageData(0, 0, 96, 96).data
     const boxes = mode === 'face' ? regions : [[0.2, 0.2, 0.6, 0.6]]
+    const clipped = [0, 0, 0]
     let motion = 0,
       total = 0
     const rgb = boxes.flatMap(([x, y, width, height]) => {
@@ -71,7 +72,11 @@ export function sampler(video, mode) {
       for (let j = Math.round(y * 96); j < (y + height) * 96; j++)
         for (let i = Math.round(x * 96); i < (x + width) * 96; i++) {
           const k = 4 * (j * 96 + i)
-          for (let c = 0; c < 3; c++) sum[c] += pixels[k + c]
+          for (let c = 0; c < 3; c++) {
+            const value = pixels[k + c]
+            sum[c] += value
+            if (value <= 2 || value >= 253) clipped[c]++
+          }
           if (last) motion += Math.abs(pixels[k + 1] - last[k + 1])
           count++
         }
@@ -79,6 +84,10 @@ export function sampler(video, mode) {
       return sum.map((v) => v / count)
     })
     last = pixels
-    return { rgb, motion: motion / total }
+    return {
+      rgb,
+      motion: motion / total,
+      clipped: clipped.map((n) => n / total),
+    }
   }
 }

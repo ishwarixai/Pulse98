@@ -14,7 +14,18 @@ export function download(rows, summary, name) {
   const data = summary
     ? csv(
         rows.filter((r) => r.analysis),
-        ['timestamp', 'mode', 'algorithm', 'bpm', 'quality', 'fps', 'reason'],
+        [
+          'timestamp',
+          'mode',
+          'algorithm',
+          'bpm',
+          'quality',
+          'fps',
+          'windowPeaks',
+          'windowStart',
+          'windowEnd',
+          'reason',
+        ],
       )
     : csv(rows)
   const url = URL.createObjectURL(

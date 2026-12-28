@@ -21,7 +21,7 @@ Both screenshots show the deployed app idle in Chrome. The narrow view is a resi
 1. Open the HTTPS link directly. Choose Face Camera or Fingertip and press Start. Allow video access. Pulse98 does not request audio.
 2. For **Face Camera**, keep still in steady diffuse light. Align your forehead and cheeks with the three cyan boxes. These are fixed sampling areas. For a different camera, stop, choose a device and restart. More labels may appear after permission is granted.
 3. For **Fingertip**, gently cover the rear lens and light with one fingertip. Do not squeeze. The app requires browser-reported torch capability and confirmation after activation. If either is missing, switch to Face Camera.
-4. Wait for at least 15 uninterrupted seconds. The graphs scale independently. Quality reflects spectral concentration and regularity of peak spacing, not the probability that a reading is correct. Window peaks count waveform maxima and can include artifacts.
+4. Keep still throughout capture. The default fingertip estimator can evaluate after 10 uninterrupted seconds. Face and baseline modes require 15 seconds. The graphs scale independently. Quality reflects spectral concentration and regularity of peak spacing, with additional autocorrelation weighting for the default fingertip estimator. It is a signal measure, not the probability that a reading is correct. Window peaks count waveform maxima and can include artifacts.
 5. Stop freezes the last analysis. Export session or diagnostic data before changing settings, resetting or starting again.
 
 Stop & flash off releases the camera immediately. A 25-second timer starts before requesting the torch. A 15-second pause between torch attempts discourages rapid reuse but cannot guarantee thermal safety. Browser timers can be delayed. Stop for heat or discomfort even if time remains. Visibility changes, page exit, camera mute, track loss and missing frames also trigger shutdown.
@@ -42,7 +42,7 @@ Two pairs are the computational minimum. The statistics are descriptive. Small s
 
 ## How the signal is extracted
 
-Photoplethysmography (PPG) observes changes in reflected light associated with pulsatile blood volume. Contact PPG uses a central fingertip patch. Each channel is normalized relative to its local mean and inverted. The estimator compares usable channels so a saturated red channel need not discard green.
+Photoplethysmography (PPG) observes changes in reflected light associated with pulsatile blood volume. Contact PPG uses a central fingertip patch. The default fingertip pipeline subtracts a local linear brightness trend, normalizes by that trend and inverts the waveform. It records per-channel pixel clipping and excludes extensively clipped channels. The estimator compares usable channels so a saturated red channel need not discard green.
 
 Remote PPG (rPPG) samples three facial regions independently. Overlapping 39-sample blocks use normalized color channels r, g, b. The plane-orthogonal-to-skin (POS) projection computes x = g − b and y = g + b − 2r, then combines x + σ(x)/σ(y) · y with a small denominator floor. This suppresses shared illumination changes. At least two usable regions must agree within 5 BPM.
 
@@ -51,7 +51,7 @@ The shared pipeline runs about twice per second.
 1. Use video frame media timestamps, falling back to playback time. Reset the collection window on abrupt motion or brightness changes. Reject poorly timed or clipped windows.
 2. Linearly interpolate up to 20 seconds at 24 Hz. Blend the local projections with overlapping weights and filter with a 73-tap windowed-sinc bandpass (0.52–3.85 Hz).
 3. Scan a Hann-windowed discrete Fourier transform from 42 to 210 BPM at 1 BPM steps. The grid spacing is not a precision guarantee. Separately estimate BPM from peak spacing and check regularity and agreement with the spectral maximum.
-4. **Original baseline** retains the original estimator. **Periodicity check**, the default, also computes normalized autocorrelation at lag round(24 × 60 / BPM) in each half of the filtered window. Both values must reach 0.35. This experimental threshold can reject a rhythm concentrated in just one part of the recording. It may also reject genuine variable rhythms.
+4. **Original baseline** retains the original estimator. **Periodicity check**, the default, also computes normalized autocorrelation at lag round(24 × 60 / BPM) in each half of the filtered window. Both values must reach 0.35. For fingertip windows shorter than 15 seconds, both must reach 0.50 and spectral concentration must reach 0.32 instead of 0.24. Conflicting accepted fingertip channels suppress the result. This experimental threshold can reject a rhythm concentrated in just one part of the recording. It may also reject genuine variable rhythms.
 
 The short windows make a targeted Fourier scan practical. The added correlation check scales linearly with sample count. Narrowing a filter around an early estimate risks reinforcing an artifact. Face tracking and a second color projection remain future comparisons pending matched recordings. Other priorities include characterizing motion, exposure changes, different skin tones, hardware differences and rejection rates across lighting conditions.
 
@@ -71,7 +71,7 @@ React 19, Vite 7 and JavaScript use browser media APIs, Canvas and SVG. There is
 Frames are processed locally. The sampler retains a small previous pixel buffer for motion detection and does not record or upload footage. Session summaries and per-frame diagnostics stay in memory. Prefer short sessions. Validation records, including reference values, use this tab's session storage when available. They can survive reloads. Export and clear history on shared devices. Downloaded files remain on your device.
 
 - **Session CSV** records analysis timestamps, method, algorithm, BPM, quality, FPS and reason.
-- **Diagnostic CSV** adds elapsed and inter-frame seconds, region RGB means, motion, filtered values, peak flags, spectral and interval estimates and correlation when computed. The first RGB triplet is forehead or fingertip. Regions 0–2 are forehead and the two cheek boxes. Fingertip channel indices 0–2 are red, green and blue. Face POS uses all colors. Rolling analysis revises filtered values and peaks. Unavailable fields are blank.
+- **Diagnostic CSV** adds elapsed and inter-frame seconds, region RGB means, motion, filtered values, peak flags, spectral and interval estimates and correlation when computed. The first RGB triplet is forehead or fingertip. Regions 0–2 are forehead and the two cheek boxes. Fingertip channel indices 0–2 are red, green and blue. Face POS uses all colors. Rolling analysis revises filtered values. The peak column marks only the latest displayed window. Its sum matches the latest windowPeaks count. Historical counts and window boundaries in session seconds are recorded at each analysis. Unavailable fields are blank.
 - **Validation CSV** exports all methods and algorithms with UTC intervals, outcomes, reference entry times and errors. Keep these files private.
 
 ## Browser checks

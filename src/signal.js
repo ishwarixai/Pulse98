@@ -1,5 +1,7 @@
 // Times in seconds. Resample before filtering so frame jitter doesn't shift frequencies.
-const rate = 24
+export const rate = 24
+export const minimumSeconds = (mode, algorithm) =>
+  mode === 'finger' && algorithm === 'periodicity' ? 10 : 15
 const mean = (a) => a.reduce((s, x) => s + x, 0) / a.length
 const sd = (a) => {
   const m = mean(a)
@@ -52,6 +54,40 @@ function project(rows, face, channel) {
   )
 }
 
+// Estimate a local linear exposure baseline instead of dividing by a
+// block mean. The asymmetric end windows still remove linear drift.
+function fingerSignal(rows, channel) {
+  const x = rows.map((p) => p[channel])
+  const relative = x.map((v, i) => {
+    let n = 0,
+      s = 0,
+      ss = 0,
+      y = 0,
+      sy = 0
+    for (
+      let j = Math.max(0, i - 18);
+      j <= Math.min(x.length - 1, i + 18);
+      j++
+    ) {
+      const d = j - i
+      n++
+      s += d
+      ss += d * d
+      y += x[j]
+      sy += d * x[j]
+    }
+    const baseline = (ss * y - s * sy) / (n * ss - s * s)
+    return (baseline - v) / Math.max(1, baseline)
+  })
+  // Reflect the boundaries to avoid introducing a step to zero.
+  return relative.map((_, i) =>
+    taps.reduce((sum, h, k) => {
+      const j = Math.abs(i + k - 36) % (2 * x.length - 2)
+      return sum + h * relative[j < x.length ? j : 2 * x.length - 2 - j]
+    }, 0),
+  )
+}
+
 // Test support for the spectral period separately in each half.
 // A strong transient in one half can dominate the full-window spectrum.
 export function periodicity(x, bpm) {
@@ -73,10 +109,12 @@ export function periodicity(x, bpm) {
   return Math.min(correlation(0, mid), correlation(mid, x.length))
 }
 
-function estimate(signal, t0, algorithm) {
+function estimate(signal, t0, algorithm, finger = false) {
   const x = signal.slice(6, -6),
     sigma = sd(x)
   if (!(sigma > 0.00015)) return { reason: 'Weak signal' }
+  const enhanced = finger && algorithm === 'periodicity'
+  const short = enhanced && signal.length <= 15 * rate
   const y = x.map(
     (v, i) => v * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (x.length - 1))),
   )
@@ -99,6 +137,13 @@ function estimate(signal, t0, algorithm) {
   const peaks = []
   for (let i = 1; i < x.length - 1; i++) {
     if (x[i] < 0.38 * sigma || x[i] <= x[i - 1] || x[i] < x[i + 1]) continue
+    if (enhanced) {
+      // Suppress shallow notches and ripples without using the spectral BPM
+      // to place peaks. Require a fall on each side of the maximum.
+      const left = Math.min(...x.slice(Math.max(0, i - 12), i))
+      const right = Math.min(...x.slice(i + 1, i + 13))
+      if (x[i] - Math.max(left, right) < 0.55 * sigma) continue
+    }
     if (i - peaks.at(-1) < 6) {
       if (x[i] > x[peaks.at(-1)]) peaks.pop()
       else continue
@@ -118,9 +163,18 @@ function estimate(signal, t0, algorithm) {
     strength,
     peaks: peaks.map((i) => t0 + (i + 6) / rate),
   }
-  if (strength < 0.24) return { ...result, reason: 'No clear pulse frequency' }
+  if (enhanced) {
+    result.correlation = periodicity(x, freq)
+    // Signal evidence is useful even when BPM fails a separate gate.
+    const support = Math.max(0, result.correlation)
+    result.quality = Math.round(
+      100 * Math.min(1, strength / 0.66) * (regularity || 0) * support,
+    )
+  }
+  if (strength < (short ? 0.32 : 0.24))
+    return { ...result, reason: 'No clear pulse frequency' }
   if (
-    good.length < 6 ||
+    good.length < (short ? 5 : 6) ||
     regularity < 0.72 ||
     peaks.at(-1) - peaks[0] < x.length * 0.7 ||
     sd(good) / mean(good) > 0.16
@@ -129,14 +183,16 @@ function estimate(signal, t0, algorithm) {
   if (Math.abs(interval - freq) > Math.max(5, freq * 0.065))
     return { ...result, reason: 'Peak and frequency mismatch' }
   if (algorithm === 'periodicity') {
-    result.correlation = periodicity(x, freq)
-    if (result.correlation < 0.35)
+    result.correlation ??= periodicity(x, freq)
+    if (result.correlation < (short ? 0.5 : 0.35))
       return { ...result, reason: 'Unstable pulse periodicity' }
   }
   return {
     ...result,
     bpm: freq,
-    quality: Math.round(100 * Math.min(1, strength / 0.66) * regularity),
+    quality:
+      result.quality ??
+      Math.round(100 * Math.min(1, strength / 0.66) * regularity),
   }
 }
 
@@ -165,13 +221,22 @@ export function analyze(frames, mode, algorithm = 'baseline') {
           : p[channel] > 8 && p[channel] < 249,
       )
       if (valid.length < 0.94 * rgb.length) continue
-      const signal = project(rgb, face, channel)
+      const enhanced = !face && algorithm === 'periodicity'
+      if (
+        enhanced &&
+        frames.filter((f) => f.clipped?.[channel] > 0.5).length >
+          0.06 * frames.length
+      )
+        continue
+      const signal = enhanced
+        ? fingerSignal(rgb, channel)
+        : project(rgb, face, channel)
       candidates.push({
         region,
         channel,
         signal,
-        ...(duration >= 15
-          ? estimate(signal, t0, algorithm)
+        ...(duration >= minimumSeconds(mode, algorithm)
+          ? estimate(signal, t0, algorithm, !face)
           : { reason: 'Collecting' }),
       })
     }
@@ -179,11 +244,22 @@ export function analyze(frames, mode, algorithm = 'baseline') {
   if (!candidates.length) return reject('Too dark or clipped')
   candidates.sort(
     (a, b) =>
+      Number(!!b.bpm) - Number(!!a.bpm) ||
       (b.quality || 0) - (a.quality || 0) ||
       (b.strength || 0) - (a.strength || 0),
   )
   const best = candidates[0]
   const result = { ...best, fps, t0 }
+  if (
+    !face &&
+    algorithm === 'periodicity' &&
+    best.bpm &&
+    candidates.some(
+      (c) => c.bpm && Math.abs(c.bpm - best.bpm) > Math.max(6, best.bpm * 0.08),
+    )
+  ) {
+    return { ...result, bpm: null, reason: 'RGB pulse estimates disagree' }
+  }
   if (face && best.bpm) {
     const pair = candidates.find(
       (a) =>

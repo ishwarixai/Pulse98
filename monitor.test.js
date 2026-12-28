@@ -181,3 +181,68 @@ test('additional gate keeps known pulses and exports the observed correlation', 
   assert.equal(row.algorithm, 'periodicity')
   assert.ok(row.correlation > 0.35)
 })
+
+test('stable fingertip after late placement, low green, drift and irregular timing', () => {
+  const session = newSession('finger', 'periodicity')
+  const data = frames([0], true).map(({ t }) => ({
+    t,
+    rgb:
+      t < 7.6
+        ? [100, 130, 130]
+        : [
+            205 - 0.8 * t + 1.2 * Math.sin(2 * Math.PI * t * 1.4),
+            14 + 0.1 * t,
+            15,
+          ],
+    motion: 0,
+  }))
+  let view
+  data.forEach((f, i) => {
+    view = session.frame(f, i === data.length - 1) || view
+  })
+  assert.equal(view.bpm, 84)
+  assert.equal(view.channel, 0)
+  assert.ok(view.quality > 0)
+  assert.ok(view.seconds >= 10 && view.seconds < 11)
+  assert.ok(!analyze(data.slice(-230), 'finger', 'periodicity').bpm)
+})
+test('peak flags correspond to the displayed rolling window and clear on movement', () => {
+  const s = newSession('finger', 'periodicity')
+  const data = frames([80]).concat(
+    frames([80]).map((f) => ({ ...f, t: f.t + 18 })),
+  )
+  let view
+  for (const f of data) view = s.frame(f) || view
+  assert.ok(view.count > 20)
+  const flags = s.rows.filter((r) => r.peak)
+  assert.equal(flags.length, view.count)
+  assert.equal(view.windowPeaks, flags.length)
+  assert.ok(
+    flags.every((r) => r.t >= view.windowStart && r.t <= view.windowEnd),
+  )
+  const reset = s.frame({ t: 36.1, rgb: [170, 105, 80], motion: 30 })
+  assert.equal(reset.count, 0)
+  assert.equal(s.rows.filter((r) => r.peak).length, 0)
+  assert.equal(reset.bpm, null)
+})
+test('short PPG rejects noisy, clipped, conflicting and flat channels', () => {
+  const clean = frames([90]).slice(0, 320)
+  const flat = clean.map((f) => ({ ...f, rgb: [200 - f.t, 13, 15] }))
+  const clipped = clean.map((f) => ({ ...f, clipped: [1, 1, 1] }))
+  const conflict = clean.map((f) => ({
+    ...f,
+    rgb: [
+      180 + 3 * Math.sin(f.t * 2 * Math.PI),
+      105 + 2 * Math.sin(f.t * 3 * Math.PI),
+      15,
+    ],
+  }))
+  let seed = 42
+  const noisy = clean.map((f) => ({
+    ...f,
+    rgb: [195, 14 + (seed = (seed * 16807) % 2147483647) / 2147483647, 15],
+  }))
+  for (const rows of [flat, clipped, conflict, noisy])
+    assert.ok(!analyze(rows, 'finger', 'periodicity').bpm)
+  assert.match(analyze(conflict, 'finger', 'periodicity').reason, /disagree/)
+})

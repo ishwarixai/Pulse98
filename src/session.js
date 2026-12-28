@@ -1,4 +1,4 @@
-import { analyze, disturbance } from './signal.js'
+import { analyze, disturbance, rate, minimumSeconds } from './signal.js'
 
 export function newSession(mode, algorithm = 'baseline') {
   let window = [],
@@ -9,6 +9,9 @@ export function newSession(mode, algorithm = 'baseline') {
     until = -1,
     warning = ''
   const rows = []
+  const minimum = minimumSeconds(mode, algorithm)
+  let marked = []
+  let ready = false
   function frame(sample, force = false) {
     const { t, rgb } = sample
     const issue = disturbance(previous, sample, mode)
@@ -34,6 +37,9 @@ export function newSession(mode, algorithm = 'baseline') {
       rightG: rgb[7],
       rightB: rgb[8],
       motion: sample.motion,
+      clippedR: sample.clipped?.[0],
+      clippedG: sample.clipped?.[1],
+      clippedB: sample.clipped?.[2],
       filtered: null,
       peak: 0,
       region: null,
@@ -50,37 +56,50 @@ export function newSession(mode, algorithm = 'baseline') {
     previous = sample
     if (!issue) window.push({ ...sample, row })
     while (window.length && t - window[0].t > 20) window.shift()
+    const enough = window.length > 1 && t - window[0].t >= minimum
     const update =
-      force === true || t - last >= 0.5 || (issue && issue !== result.reason)
+      enough !== ready ||
+      force === true ||
+      t - last >= 0.5 ||
+      (issue && issue !== result.reason)
     if (update) {
+      ready = enough
       last = t
       result = window.length > 1 ? analyze(window, mode, algorithm) : {}
       if (t < until) result.reason = warning
       row.analysis = 1
+      // The exported peak flags always describe the displayed window.
+      // Discard older marks even when a reset leaves no analyzable signal.
+      for (const old of marked) old.peak = 0
+      marked = []
       if (result.signal) {
-        const peaks = new Set(
-          (result.peaks || []).map((p) => Math.round((p - result.t0) * 24)),
-        )
-        let prevIndex = -1
-        count = 0
         for (const f of window) {
           const i = Math.min(
             result.signal.length - 1,
-            Math.round((f.t - result.t0) * 24),
+            Math.round((f.t - result.t0) * rate),
           )
-          const peak = Number(
-            i !== prevIndex && [...peaks].some((k) => k > prevIndex && k <= i),
-          )
-          count += peak
           Object.assign(f.row, {
             filtered: result.signal[i],
-            peak,
             region: result.region,
             channel: result.channel,
           })
-          prevIndex = i
         }
-      } else count = 0
+        let index = 0
+        for (const peakTime of result.peaks || []) {
+          while (
+            index + 1 < window.length &&
+            Math.abs(window[index + 1].t - peakTime) <
+              Math.abs(window[index].t - peakTime)
+          )
+            index++
+          const target = window[index].row
+          if (!target.peak) {
+            target.peak = 1
+            marked.push(target)
+          }
+        }
+      }
+      count = marked.length
     }
     Object.assign(row, {
       bpm: result.bpm ?? null,
@@ -89,6 +108,10 @@ export function newSession(mode, algorithm = 'baseline') {
       frequencyBpm: result.freq,
       intervalBpm: result.interval,
       correlation: result.correlation,
+      spectralStrength: result.strength,
+      windowPeaks: count,
+      windowStart: result.t0,
+      windowEnd: result.t0 == null ? null : last,
       reason: result.reason || 'Collecting',
     })
     if (update)
