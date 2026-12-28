@@ -104,7 +104,7 @@ function Dashboard() {
   return (
     <main className="raised">
       <header>
-        <Heart /> Internet Heart Rate Monitor <b>v1.0</b>
+        <Heart /> Pulse98 · Heart Rate Monitor <b>v1.1</b>
       </header>
       <section className="toolbar">
         {['face', 'finger'].map((value) => (
@@ -146,6 +146,18 @@ function Dashboard() {
         </select>
       </section>
       <div className="options">
+        <select
+          aria-label="Estimator"
+          value={m.algorithm}
+          disabled={running}
+          onChange={(e) => {
+            reset()
+            m.setAlgorithm(e.target.value)
+          }}
+        >
+          <option value="periodicity">Periodicity check</option>
+          <option value="baseline">Original baseline</option>
+        </select>
         <label>
           <input
             type="checkbox"
@@ -258,7 +270,7 @@ function Dashboard() {
             : ''}
         </footer>
       </section>
-      {m.validation && <Validation {...m} algorithm="baseline" />}
+      {m.validation && <Validation {...m} />}
       <aside>
         Experimental only. Do not use for medical decisions. Stop if the device
         feels uncomfortable.

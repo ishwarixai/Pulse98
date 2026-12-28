@@ -155,3 +155,29 @@ test('matched trial intervals, signed bias, agreement limits and rejection denom
   assert.throws(() => match(a, 0))
   assert.match(csv(rows), /percentageError/)
 })
+import { periodicity } from './src/signal.js'
+test('periodicity check requires both halves to support the candidate period', () => {
+  const x = Array.from({ length: 432 }, (_, i) =>
+    Math.sin((2 * Math.PI * i) / 16),
+  )
+  assert.ok(periodicity(x, 90) > 0.99)
+  assert.ok(
+    periodicity(
+      x.map((a, i) => (i < 216 ? a : Math.sin((2 * Math.PI * i) / 11))),
+      90,
+    ) < 0.35,
+  )
+})
+test('additional gate keeps known pulses and exports the observed correlation', () => {
+  for (const bpm of [42, 73, 127, 210]) {
+    const r = analyze(frames([bpm], true), 'finger', 'periodicity')
+    assert.equal(r.bpm, bpm)
+    assert.ok(r.correlation > 0.35)
+  }
+  const session = newSession('face', 'periodicity')
+  frames([89, 89, 120]).forEach((f) => session.frame(f))
+  const row = session.rows.at(-1)
+  assert.equal(row.bpm, 89)
+  assert.equal(row.algorithm, 'periodicity')
+  assert.ok(row.correlation > 0.35)
+})

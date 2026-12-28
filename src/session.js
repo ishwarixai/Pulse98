@@ -1,6 +1,6 @@
 import { analyze, disturbance } from './signal.js'
 
-export function newSession(mode) {
+export function newSession(mode, algorithm = 'baseline') {
   let window = [],
     previous,
     last = -Infinity,
@@ -21,6 +21,7 @@ export function newSession(mode) {
     const row = {
       timestamp: new Date().toISOString(),
       mode,
+      algorithm,
       t,
       dt: previous ? t - previous.t : null,
       r: rgb[0],
@@ -53,7 +54,7 @@ export function newSession(mode) {
       force === true || t - last >= 0.5 || (issue && issue !== result.reason)
     if (update) {
       last = t
-      result = window.length > 1 ? analyze(window, mode) : {}
+      result = window.length > 1 ? analyze(window, mode, algorithm) : {}
       if (t < until) result.reason = warning
       row.analysis = 1
       if (result.signal) {
@@ -87,6 +88,7 @@ export function newSession(mode) {
       fps: result.fps,
       frequencyBpm: result.freq,
       intervalBpm: result.interval,
+      correlation: result.correlation,
       reason: result.reason || 'Collecting',
     })
     if (update)

@@ -52,7 +52,28 @@ function project(rows, face, channel) {
   )
 }
 
-function estimate(signal, t0) {
+// Test support for the spectral period separately in each half.
+// A strong transient in one half can dominate the full-window spectrum.
+export function periodicity(x, bpm) {
+  const lag = Math.round((60 * rate) / bpm)
+  const mid = Math.floor(x.length / 2)
+  function correlation(start, end) {
+    let ab = 0,
+      aa = 0,
+      bb = 0
+    for (let i = start + lag; i < end; i++) {
+      const a = x[i],
+        b = x[i - lag]
+      ab += a * b
+      aa += a * a
+      bb += b * b
+    }
+    return aa && bb ? ab / Math.sqrt(aa * bb) : 0
+  }
+  return Math.min(correlation(0, mid), correlation(mid, x.length))
+}
+
+function estimate(signal, t0, algorithm) {
   const x = signal.slice(6, -6),
     sigma = sd(x)
   if (!(sigma > 0.00015)) return { reason: 'Weak signal' }
@@ -107,6 +128,11 @@ function estimate(signal, t0) {
     return { ...result, reason: 'Irregular peaks' }
   if (Math.abs(interval - freq) > Math.max(5, freq * 0.065))
     return { ...result, reason: 'Peak and frequency mismatch' }
+  if (algorithm === 'periodicity') {
+    result.correlation = periodicity(x, freq)
+    if (result.correlation < 0.35)
+      return { ...result, reason: 'Unstable pulse periodicity' }
+  }
   return {
     ...result,
     bpm: freq,
@@ -114,7 +140,7 @@ function estimate(signal, t0) {
   }
 }
 
-export function analyze(frames, mode) {
+export function analyze(frames, mode, algorithm = 'baseline') {
   const t0 = frames[0].t,
     duration = frames.at(-1).t - t0
   const fps = (frames.length - 1) / duration,
@@ -144,7 +170,9 @@ export function analyze(frames, mode) {
         region,
         channel,
         signal,
-        ...(duration >= 15 ? estimate(signal, t0) : { reason: 'Collecting' }),
+        ...(duration >= 15
+          ? estimate(signal, t0, algorithm)
+          : { reason: 'Collecting' }),
       })
     }
   }

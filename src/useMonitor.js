@@ -5,6 +5,7 @@ import { guard, release } from './torchSafety.js'
 import { newSession } from './session.js'
 
 export function useMonitor() {
+  const [algorithm, setAlgorithm] = useState('periodicity')
   const [validation, setValidation] = useState(false)
   const [history, setHistory] = useState(() => {
     try {
@@ -119,7 +120,7 @@ export function useMonitor() {
         setTorch('On')
       }
       const sample = sampler(el, mode)
-      const capture = (session.current = newSession(mode))
+      const capture = (session.current = newSession(mode, algorithm))
       setStatus('Recording')
       let origin,
         previous = -1
@@ -168,6 +169,8 @@ export function useMonitor() {
     }
   }
   return {
+    algorithm,
+    setAlgorithm,
     validation,
     setValidation,
     history,
